@@ -53,13 +53,14 @@ git push -u origin main
 | **Start Command** | `node packages/server/dist/index.js` |
 | **Instance Type** | **Free**（0.1 CPU / 512MB） |
 
-5. 点 **Advanced** → **Add Environment Variables**，添加 3 个变量：
+5. 点 **Advanced** → **Add Environment Variables**，添加 2 个变量：
 
 | Key | Value |
 |-----|-------|
-| `NODE_ENV` | `production` |
 | `STATIC_DIR` | `packages/client/dist` |
 | `DISABLE_TURN_TIMER` | `0` |
+
+> ⚠️ **重要**：千万不要设置 `NODE_ENV=production`！否则 pnpm 会跳过 devDependencies（tsup/vite 等构建工具），导致构建失败。
 
 6. 点 **Create Web Service**，等待自动构建部署
 
@@ -88,9 +89,10 @@ git push -u origin main
 ### 环境变量说明
 | 变量 | 值 | 作用 |
 |------|-----|------|
-| `NODE_ENV` | `production` | 生产模式 |
 | `STATIC_DIR` | `packages/client/dist` | 前端静态文件路径 |
 | `DISABLE_TURN_TIMER` | `"0"` | 出牌超时 60s（生产开启） |
+
+> ⚠️ 不要设置 `NODE_ENV=production`，否则 pnpm 跳过 devDependencies 导致构建失败。
 
 ---
 
