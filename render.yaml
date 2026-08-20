@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: xiyou-poker
+    runtime: node
+    buildCommand: pnpm install && pnpm -r run build
+    startCommand: node packages/server/dist/index.js
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: STATIC_DIR
+        value: packages/client/dist
+      - key: DISABLE_TURN_TIMER
+        value: "0"

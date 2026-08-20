@@ -1,0 +1,8 @@
+node_modules/
+dist/
+build/
+coverage/
+.vitest/
+.pnpm-store/
+**/*.md
+pnpm-lock.yaml
