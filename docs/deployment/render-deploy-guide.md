@@ -34,16 +34,34 @@ git push -u origin main
 
 > 注意：确认 `.gitignore` 已忽略 `node_modules`、`dist`、`.vite` 等（项目里已有）。
 
-### 第 2 步：在 Render 创建服务
+### 第 2 步：在 Render 手动创建 Web Service（免费）
 
-1. 登录 **render.com** → 点 **New +** → 选 **Blueprint**（蓝图方式，会自动读 `render.yaml`）
+> ⚠️ 注意：不要用 Blueprint（render.yaml 蓝图）——那是付费功能。免费版只能手动创建 Web Service。
+
+1. 登录 **render.com** → 点 **New +** → 选 **Web Service**（不是 Blueprint）
 2. 授权 Render 访问你的 GitHub 仓库
-3. 选择刚才推送的 `xiyou-poker` 仓库
-4. Render 会自动识别根目录的 `render.yaml`，点 **Apply** 确认
-5. Render 会自动执行：
-   - `pnpm install`（装依赖）
-   - `pnpm -r run build`（构建前端 + 后端）
-   - 启动 `node packages/server/dist/index.js`
+3. 选择刚才推送的 `xiyoujiweb` 仓库
+4. 按下面配置（**Instance Type 选 Free**）：
+
+| 配置项 | 填写内容 |
+|--------|---------|
+| Name | `xiyou-poker`（随意） |
+| Region | Singapore（离国内最近）或 Oregon |
+| Branch | `main` |
+| Runtime | Node（自动检测） |
+| **Build Command** | `pnpm install && pnpm -r run build` |
+| **Start Command** | `node packages/server/dist/index.js` |
+| **Instance Type** | **Free**（0.1 CPU / 512MB） |
+
+5. 点 **Advanced** → **Add Environment Variables**，添加 3 个变量：
+
+| Key | Value |
+|-----|-------|
+| `NODE_ENV` | `production` |
+| `STATIC_DIR` | `packages/client/dist` |
+| `DISABLE_TURN_TIMER` | `0` |
+
+6. 点 **Create Web Service**，等待自动构建部署
 
 ### 第 3 步：等待部署完成
 

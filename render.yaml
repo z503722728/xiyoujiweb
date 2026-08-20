@@ -1,7 +1,11 @@
+# 注意：Render 的 Blueprint（本文件）是付费功能，免费版不可用。
+# 免费部署请用 dashboard 手动创建 Web Service，配置见 docs/deployment/render-deploy-guide.md
+# 本文件保留作参考（升级付费版后可一键 Blueprint 部署）。
 services:
   - type: web
     name: xiyou-poker
     runtime: node
+    plan: free
     buildCommand: pnpm install && pnpm -r run build
     startCommand: node packages/server/dist/index.js
     envVars:
