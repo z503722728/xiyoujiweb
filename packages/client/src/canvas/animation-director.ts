@@ -10,7 +10,9 @@
  *
  * 作为 DynamicRenderer 注册进 CanvasRenderEngine，与粒子系统协作。
  */
-import { type Card } from '@xiyou/shared'
+import { CardFace, RESTRAINT_TABLE, type Card } from '@xiyou/shared'
+
+import { useGameStore } from '../stores/game-store'
 
 import {
   type CanvasRenderEngine,
@@ -18,6 +20,9 @@ import {
   type Rect,
 } from './render-engine'
 import { CARD_TYPE_COLORS, drawCard } from './table-renderer'
+
+/** 水墨拖尾淡墨色（国风水墨，非纯黑） */
+const TRAIL_INK_COLORS = ['#4A4A6E', '#3A3A5C', '#5A5A7E']
 
 export interface FlightRect {
   x: number
@@ -73,9 +78,21 @@ interface ActiveFlight {
   resolve: () => void
   onLand?: () => void
   restoreSource?: () => void
+  /** 飞行开始时的顶牌快照（克制判定用，避免动画期间 topCard 已被服务端更新） */
+  defender: Card | null
 }
 
 interface LandingGlow {
+  x: number
+  y: number
+  radius: number
+  color: string
+  startAt: number
+  durationMs: number
+}
+
+/** 克制光波：扩散同心圆（克制方类型色） */
+interface RestraintWave {
   x: number
   y: number
   radius: number
@@ -88,6 +105,7 @@ export class AnimationDirector implements DynamicRenderer {
   private readonly engine: CanvasRenderEngine
   private activeFlights: ActiveFlight[] = []
   private glows: LandingGlow[] = []
+  private restraintWaves: RestraintWave[] = []
 
   constructor(engine: CanvasRenderEngine) {
     this.engine = engine
@@ -156,6 +174,8 @@ export class AnimationDirector implements DynamicRenderer {
       resolve: resolveFn,
       onLand: opts.onLand,
       restoreSource: opts.restoreSource,
+      // 快照飞行开始时的顶牌，供落地克制判定使用
+      defender: useGameStore.getState().topCard,
     }
     this.activeFlights.push(flight)
     opts.hideSource?.()
@@ -176,6 +196,19 @@ export class AnimationDirector implements DynamicRenderer {
     this.engine.requestFrame()
   }
 
+  /** 触发克制光波：扩散同心圆（克制方类型色） */
+  playRestraintWave(x: number, y: number, color: string, radius = 120): void {
+    this.restraintWaves.push({
+      x,
+      y,
+      radius,
+      color,
+      startAt: performance.now(),
+      durationMs: 650,
+    })
+    this.engine.requestFrame()
+  }
+
   update(dtMs: number): void {
     void dtMs
     const now = performance.now()
@@ -189,37 +222,52 @@ export class AnimationDirector implements DynamicRenderer {
         anyActive = true
         const t = easeInOutQuad(Math.min(1, local))
         const pos = bezierPoint(fc, t)
-        // 水墨拖尾粒子（对象池，≤200，随机性控制发射率）
-        if (Math.random() < 0.65) {
-          this.engine.particles.spawn({
-            x: pos.x,
-            y: pos.y,
-            vx: (Math.random() - 0.5) * 0.18,
-            vy: (Math.random() - 0.5) * 0.18 - 0.08,
-            size: 3 + Math.random() * 4,
-            color: CARD_TYPE_COLORS[fc.card.type].main,
-            lifeMs: 450,
-            gravity: 0.00025,
-          })
-        }
+        // 水墨拖尾粒子（淡墨色 + 确定性抖动，复用对象池，无随机闪烁）
+        const seed = local * 100 + fc.delayMs
+        const inkIdx = Math.floor(hash01(seed) * TRAIL_INK_COLORS.length)
+        const isTypeDot = hash01(seed + 0.7) < 0.18
+        this.engine.particles.spawn({
+          x: pos.x + (hash01(seed + 1.3) - 0.5) * 10,
+          y: pos.y + (hash01(seed + 2.1) - 0.5) * 10,
+          vx: (hash01(seed + 3.7) - 0.5) * 0.15,
+          vy: -0.06 - hash01(seed + 4.9) * 0.08,
+          size: 2 + hash01(seed + 5.3) * 3,
+          color: isTypeDot
+            ? CARD_TYPE_COLORS[fc.card.type].main
+            : TRAIL_INK_COLORS[inkIdx],
+          lifeMs: 480,
+          gravity: 0.0002,
+        })
       }
 
       if (!anyActive) {
         flight.done = true
-        // 落地：克制光效 + 粒子爆发 + 恢复 DOM + resolve
+        // 落地：微光晕扩散 + （克制时）克制光波 + 墨点爆发 + 恢复 DOM + resolve
         const first = flight.cards[0]
-        const glowColor =
-          CARD_TYPE_COLORS[first.card.type].main
-        this.playRestraintGlow(first.toX, first.toY, glowColor)
+        const glowColor = CARD_TYPE_COLORS[first.card.type].main
+        this.playRestraintGlow(first.toX, first.toY, glowColor, 70)
+        // 克制光波：仅跨类型克制（三角循环 + 覆盖型）触发，同类型大小比较不触发
+        const isRestraint =
+          flight.defender !== null &&
+          RESTRAINT_TABLE[first.card.type].includes(flight.defender.type)
+        if (isRestraint) {
+          this.playRestraintWave(first.toX, first.toY, glowColor)
+        }
         for (let k = 0; k < 10; k++) {
+          const bseed = flight.startAt + k
           this.engine.particles.spawn({
             x: first.toX,
             y: first.toY,
-            vx: (Math.random() - 0.5) * 0.5,
-            vy: (Math.random() - 0.5) * 0.5,
-            size: 4 + Math.random() * 5,
-            color: glowColor,
-            lifeMs: 600,
+            vx: (hash01(bseed) - 0.5) * 0.5,
+            vy: (hash01(bseed + 11) - 0.5) * 0.5,
+            size: 3 + hash01(bseed + 23) * 4,
+            color:
+              hash01(bseed + 37) < 0.3
+                ? TRAIL_INK_COLORS[
+                    Math.floor(hash01(bseed + 41) * TRAIL_INK_COLORS.length)
+                  ]
+                : glowColor,
+            lifeMs: 560,
             gravity: 0.0004,
           })
         }
@@ -238,8 +286,17 @@ export class AnimationDirector implements DynamicRenderer {
         (g) => now - g.startAt < g.durationMs,
       )
     }
+    if (this.restraintWaves.length > 0) {
+      this.restraintWaves = this.restraintWaves.filter(
+        (w) => now - w.startAt < w.durationMs,
+      )
+    }
 
-    if (this.activeFlights.length > 0 || this.glows.length > 0) {
+    if (
+      this.activeFlights.length > 0 ||
+      this.glows.length > 0 ||
+      this.restraintWaves.length > 0
+    ) {
       this.engine.requestFrame()
     }
   }
@@ -257,15 +314,46 @@ export class AnimationDirector implements DynamicRenderer {
         const w = lerp(fc.fromW, fc.toW, t)
         const h = lerp(fc.fromH, fc.toH, t)
         const rotation = lerp(fc.fromRotation, fc.toRotation, t)
-        drawCard(ctx, fc.card, {
-          x: p.x - w / 2,
-          y: p.y - h / 2,
-          w,
-          h,
-          rotation,
-          highlighted: false,
-          dimmed: false,
-        })
+
+        // 技能牌 A（筋斗云）：飞行轨迹旁飘过祥云
+        if (fc.card.face === CardFace.ACE) {
+          drawAuspiciousCloud(
+            ctx,
+            p.x - w * 0.62,
+            p.y + h * 0.3,
+            w * 0.95,
+            t,
+          )
+        }
+
+        // 技能牌 2（乾坤袋）：卡牌水平翻转（1 → -1 → 1）
+        if (fc.card.face === CardFace.TWO) {
+          const flipX = Math.cos(t * Math.PI)
+          ctx.save()
+          ctx.translate(p.x, p.y)
+          ctx.scale(flipX, 1)
+          ctx.translate(-w / 2, -h / 2)
+          drawCard(ctx, fc.card, {
+            x: 0,
+            y: 0,
+            w,
+            h,
+            rotation,
+            highlighted: false,
+            dimmed: false,
+          })
+          ctx.restore()
+        } else {
+          drawCard(ctx, fc.card, {
+            x: p.x - w / 2,
+            y: p.y - h / 2,
+            w,
+            h,
+            rotation,
+            highlighted: false,
+            dimmed: false,
+          })
+        }
       }
     }
 
@@ -273,6 +361,12 @@ export class AnimationDirector implements DynamicRenderer {
       const local = (now - glow.startAt) / glow.durationMs
       if (local >= 1) continue
       drawGlow(ctx, glow, local)
+    }
+
+    for (const wave of this.restraintWaves) {
+      const local = (now - wave.startAt) / wave.durationMs
+      if (local >= 1) continue
+      drawRestraintWave(ctx, wave, local)
     }
   }
 
@@ -291,6 +385,10 @@ export class AnimationDirector implements DynamicRenderer {
       const r = glow.radius * 1.4
       rects.push({ x: glow.x - r, y: glow.y - r, w: r * 2, h: r * 2 })
     }
+    for (const wave of this.restraintWaves) {
+      const r = wave.radius * 1.5
+      rects.push({ x: wave.x - r, y: wave.y - r, w: r * 2, h: r * 2 })
+    }
     return rects
   }
 }
@@ -299,6 +397,10 @@ export class AnimationDirector implements DynamicRenderer {
 
 function easeInOutQuad(t: number): number {
   return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2
+}
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3)
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -335,6 +437,62 @@ function drawGlow(
   ctx.arc(glow.x, glow.y, radius, 0, Math.PI * 2)
   ctx.fill()
   ctx.restore()
+}
+
+/** 克制光波：扩散同心圆（克制方类型色，向外渐隐） */
+function drawRestraintWave(
+  ctx: CanvasRenderingContext2D,
+  wave: RestraintWave,
+  local: number,
+): void {
+  const progress = easeOutCubic(local)
+  const maxR = wave.radius * (0.5 + progress * 0.8)
+  ctx.save()
+  ctx.globalCompositeOperation = 'lighter'
+  for (let ring = 0; ring < 3; ring++) {
+    const r = maxR * (0.45 + ring * 0.28)
+    const alpha = (1 - local) * 0.7 * (1 - ring * 0.22)
+    if (alpha <= 0) continue
+    ctx.globalAlpha = Math.max(0, alpha)
+    ctx.strokeStyle = wave.color
+    ctx.lineWidth = 2 + ring
+    ctx.beginPath()
+    ctx.arc(wave.x, wave.y, r, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+  ctx.restore()
+}
+
+/** 筋斗云祥云：三圆叠加成云，淡入淡出，随飞行飘过 */
+function drawAuspiciousCloud(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  scale: number,
+  progress: number,
+): void {
+  const alpha = Math.sin(progress * Math.PI) * 0.45
+  if (alpha <= 0) return
+  const r = scale * 0.28
+  ctx.save()
+  ctx.globalAlpha = alpha
+  ctx.fillStyle = 'rgba(235, 240, 250, 0.92)'
+  ctx.beginPath()
+  ctx.arc(cx - r * 0.9, cy, r, 0, Math.PI * 2)
+  ctx.arc(cx, cy - r * 0.55, r * 1.25, 0, Math.PI * 2)
+  ctx.arc(cx + r * 0.95, cy, r * 0.9, 0, Math.PI * 2)
+  ctx.fill()
+  // 淡金描边（祥云金边）
+  ctx.strokeStyle = 'rgba(241, 196, 15, 0.5)'
+  ctx.lineWidth = 1
+  ctx.stroke()
+  ctx.restore()
+}
+
+/** 确定性 hash：0..1，同输入同输出（替代 Math.random 避免闪烁） */
+function hash01(n: number): number {
+  const s = Math.sin(n) * 43758.5453123
+  return s - Math.floor(s)
 }
 
 /** 便捷：按卡牌类型取克制光效主色 */

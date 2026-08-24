@@ -267,8 +267,6 @@ export function GameHUD(): React.JSX.Element {
     roundCount,
     phase,
     tableCards,
-    topCard,
-    isMyTurn,
   } = useGameStore(
     useShallow((s) => ({
       players: s.players,
@@ -277,8 +275,6 @@ export function GameHUD(): React.JSX.Element {
       roundCount: s.roundCount,
       phase: s.phase,
       tableCards: s.tableCards,
-      topCard: s.topCard,
-      isMyTurn: s.isMyTurn,
     })),
   )
 
@@ -408,15 +404,6 @@ export function GameHUD(): React.JSX.Element {
             轮到 <b>{currentPlayerName}</b> 出牌
           </span>
         </header>
-
-        {/* 出牌区信息浮层（顶牌文字，避免遮挡 canvas 图形） */}
-        <div className="game-play-area-label">
-          {topCard ? (
-            <span>场上 {tableCards.length} 张</span>
-          ) : (
-            <span>{isMyTurn ? '回合首牌' : '等待出牌…'}</span>
-          )}
-        </div>
 
         {/* 错误提示浮层 */}
         {errorMessage && (

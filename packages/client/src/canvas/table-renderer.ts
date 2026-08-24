@@ -122,19 +122,29 @@ export interface TableLayout {
   handArea: Rect
 }
 
-/** 环形座位布局：座位 0 在正下方，其余顺时针环绕（4-12 人弹性缩放） */
-export function computeTableLayout(width: number, height: number, playerCount: number): TableLayout {
+/**
+ * 炉石式牌桌布局：自己固定在下方中央（手牌上方），对手沿椭圆分布在上半部分与两侧。
+ * mySeat ≥ 0 时座位整体旋转，使 mySeat 落在正下方（angle = π/2）；
+ * mySeat < 0（观战）时退化为座位 0 在正下方。
+ */
+export function computeTableLayout(
+  width: number,
+  height: number,
+  playerCount: number,
+  mySeat = 0,
+): TableLayout {
   const centerX = width / 2
-  const centerY = height * 0.42
+  const centerY = height * 0.36
   const minDim = Math.min(width, height)
-  const radiusX = Math.min(width * 0.42, minDim * 0.42)
-  const radiusY = Math.min(height * 0.34, minDim * 0.3)
+  const radiusX = Math.min(width * 0.42, minDim * 0.44)
+  const radiusY = Math.min(height * 0.235, minDim * 0.24)
 
   const count = Math.max(1, Math.min(12, Math.max(4, playerCount)))
+  const seatOffset = mySeat >= 0 && mySeat < count ? mySeat : 0
   const seats: SeatPosition[] = []
   for (let i = 0; i < count; i++) {
-    // 屏幕坐标角度：增加 → 视觉顺时针
-    const angle = Math.PI / 2 + (i * 2 * Math.PI) / count
+    // 屏幕坐标角度：增加 → 视觉顺时针；相对自己座位的偏移决定环绕位置
+    const angle = Math.PI / 2 + (((i - seatOffset + count) % count) * 2 * Math.PI) / count
     seats.push({
       seatIndex: i,
       x: centerX + radiusX * Math.cos(angle),
@@ -153,18 +163,32 @@ export function computeTableLayout(width: number, height: number, playerCount: n
   const seatSize = Math.max(48, Math.min(96, Math.floor(minDist * 0.7)))
 
   const playArea: Rect = {
-    x: centerX - 92,
-    y: centerY - 72,
-    w: 184,
-    h: 144,
+    x: centerX - 100,
+    y: centerY - 88,
+    w: 200,
+    h: 176,
   }
   const handArea: Rect = {
     x: width * 0.05,
-    y: height * 0.72,
+    y: height * 0.66,
     w: width * 0.9,
-    h: height * 0.26,
+    h: height * 0.32,
   }
   return { centerX, centerY, seats, seatSize, playArea, handArea }
+}
+
+/** 方向指示器锚点：出牌区右侧边缘（不占中央 C 位），小尺寸金色弧线 */
+export function computeDirectionAnchor(layout: TableLayout): {
+  x: number
+  y: number
+  radius: number
+} {
+  const area = layout.playArea
+  return {
+    x: area.x + area.w + 56,
+    y: area.y + area.h * 0.5,
+    radius: 30,
+  }
 }
 
 export interface HandCardSlot {
@@ -176,18 +200,21 @@ export interface HandCardSlot {
   rotation: number
 }
 
-/** 扇形手牌排列：中间牌最低（最靠近玩家），两端上翘 */
+/**
+ * 炉石式扇形手牌：中间牌在弧线最高处，两端沿弧线向两侧下方延伸（∩ 形弧度）。
+ * 扇形整体底部对齐 handArea 底边（底边距 8px），弧线最低点（两端牌）锚定底部。
+ */
 export function computeHandFan(
   cards: Card[],
   area: Rect,
-  maxCardW = 76,
-  maxCardH = 106,
+  maxCardW = 96,
+  maxCardH = 134,
 ): HandCardSlot[] {
   const n = Math.max(1, cards.length)
   const overlap = n > 8 ? 0.5 : n > 5 ? 0.65 : 0.85
 
   // 【修复】卡牌高度不超出 handArea 可用空间（上下各留 8px），
-  // 避免小窗口下 cardH（默认 106px）大于 area.h 导致手牌溢出到操作区
+  // 避免小窗口下 cardH 大于 area.h 导致手牌溢出到操作区
   const maxAvailH = Math.max(1, area.h - 16)
   const cardH = Math.min(maxCardH, maxAvailH)
   const cardW = Math.min(
@@ -198,10 +225,10 @@ export function computeHandFan(
 
   const totalSpan = cardW * n * overlap
   const startX = area.x + (area.w - totalSpan) / 2
-  // 底部对齐：中间牌最低（最靠近玩家），底边距 area 底部 8px
+  // 底部对齐：弧线最低点（两端牌）底边距 area 底部 8px
   const baseY = area.y + area.h - cardH - 8
-  // 【修复】两端上翘幅度受 area 顶部约束，避免边缘牌越出 area 顶部
-  const lift = Math.min(cardH * 0.16, Math.max(0, baseY - area.y))
+  // 弧线隆起高度：中间牌相对两端抬升；受 area 顶部约束，避免中间牌越出 area 顶部
+  const lift = Math.min(cardH * 0.26, Math.max(0, baseY - area.y))
   const maxRotation = Math.min(0.35, n * 0.03)
 
   const slots: HandCardSlot[] = []
@@ -209,7 +236,9 @@ export function computeHandFan(
     const t = n === 1 ? 0.5 : i / (n - 1)
     const rotation = (t - 0.5) * 2 * maxRotation
     const x = startX + i * cardW * overlap
-    const y = baseY - Math.abs(t - 0.5) * lift
+    // 弧形分布：t=0.5（中间）隆起 lift，两端落回 baseY（抛物线近似圆弧）
+    const arcT = 1 - Math.pow(Math.abs(t - 0.5) * 2, 2)
+    const y = baseY - arcT * lift
     slots.push({ card: cards[i], x, y, w: cardW, h: cardH, rotation })
   }
   return slots
@@ -783,10 +812,11 @@ export class PlayAreaRenderer implements DynamicRenderer {
     ctx.stroke()
 
     if (game.topCard) {
-      const cardW = area.w * 0.46
+      // 顶牌放大居中：视觉焦点（立绘清晰可读），克制金色光效围绕
+      const cardW = Math.min(110, area.w * 0.55)
       const cardH = cardW * 1.4
       const cardX = area.x + (area.w - cardW) / 2
-      const cardY = area.y + (area.h - cardH) / 2 - 6
+      const cardY = area.y + (area.h - cardH) / 2 - 3
       drawCard(ctx, game.topCard, {
         x: cardX,
         y: cardY,
@@ -803,11 +833,11 @@ export class PlayAreaRenderer implements DynamicRenderer {
       roundRectPath(ctx, cardX - 2, cardY - 2, cardW + 4, cardH + 4, 10)
       ctx.stroke()
       ctx.restore()
-      // 场上牌数
+      // 场上牌数（八边形底部内侧，避开顶牌）
       ctx.font = 'bold 12px system-ui, sans-serif'
       ctx.textAlign = 'center'
       ctx.fillStyle = '#F5D570'
-      ctx.fillText(`场上 ${game.tableCards.length} 张`, area.x + area.w / 2, area.y + area.h - 8)
+      ctx.fillText(`场上 ${game.tableCards.length} 张`, area.x + area.w / 2, area.y + area.h - 4)
     } else {
       ctx.font = '14px system-ui, sans-serif'
       ctx.textAlign = 'center'
@@ -893,22 +923,17 @@ export class DirectionIndicator implements DynamicRenderer {
         )
       : 1
 
+    // 边缘锚点：出牌区右侧，小弧线不再占据中央
+    const anchor = computeDirectionAnchor(layout)
     drawDirectionArrow(
       ctx,
-      layout.centerX,
-      layout.centerY,
-      Math.min(widthPx, heightPx) * 0.17,
+      anchor.x,
+      anchor.y,
+      anchor.radius,
       this.currentDirection,
       progress,
     )
-    this.dirty = [
-      {
-        x: layout.centerX - Math.min(widthPx, heightPx) * 0.26,
-        y: layout.centerY - Math.min(widthPx, heightPx) * 0.26,
-        w: Math.min(widthPx, heightPx) * 0.52,
-        h: Math.min(widthPx, heightPx) * 0.52,
-      },
-    ]
+    this.dirty = [directionDirtyRect(anchor)]
   }
 
   dirtyRects(): Rect[] {
@@ -919,18 +944,32 @@ export class DirectionIndicator implements DynamicRenderer {
 
   private markDirty(): void {
     const { widthPx, heightPx } = this.engine
-    const d = Math.min(widthPx, heightPx) * 0.26
-    this.dirty.push({
-      x: widthPx / 2 - d,
-      y: heightPx * 0.42 - d,
-      w: d * 2,
-      h: d * 2,
-    })
+    const layout = computeTableLayout(
+      widthPx,
+      heightPx,
+      Math.max(4, useGameStore.getState().players.length),
+    )
+    this.dirty.push(directionDirtyRect(computeDirectionAnchor(layout)))
     this.engine.requestFrame()
   }
 }
 
-/** 环形方向箭头：金色弧段 + 两端圆点 + 箭头 + 方向文字标签 */
+/** 方向指示器脏区域：弧线 + 箭头尖端 + 下方文字标签的覆盖范围 */
+function directionDirtyRect(anchor: {
+  x: number
+  y: number
+  radius: number
+}): Rect {
+  const r = anchor.radius
+  return {
+    x: anchor.x - r - 20,
+    y: anchor.y - r - 20,
+    w: r * 2 + 40,
+    h: r * 2 + 84,
+  }
+}
+
+/** 环形方向箭头：金色弧段 + 两端圆点 + 箭头 + 方向文字标签（尺寸随 radius 缩放） */
 function drawDirectionArrow(
   ctx: CanvasRenderingContext2D,
   cx: number,
@@ -949,6 +988,9 @@ function drawDirectionArrow(
     direction === PlayDirection.CLOCKWISE
       ? Math.PI * 0.6 + sweep
       : Math.PI * 0.6
+  // 随半径缩放的笔画尺寸（边缘小弧线也清晰可读）
+  const lineW = Math.max(2, radius * 0.11)
+  const dotR = Math.max(2.5, radius * 0.12)
 
   ctx.save()
   ctx.lineCap = 'round'
@@ -956,9 +998,9 @@ function drawDirectionArrow(
   // 金色弧线（带微光）
   ctx.save()
   ctx.shadowColor = '#F1C40F'
-  ctx.shadowBlur = 10
+  ctx.shadowBlur = Math.max(6, radius * 0.3)
   ctx.strokeStyle = '#F1C40F'
-  ctx.lineWidth = 3.5
+  ctx.lineWidth = lineW
   ctx.globalAlpha = 0.95
   ctx.beginPath()
   ctx.arc(cx, cy, radius, startAngle, endAngle)
@@ -970,7 +1012,7 @@ function drawDirectionArrow(
     const dx = cx + radius * Math.cos(a)
     const dy = cy + radius * Math.sin(a)
     ctx.beginPath()
-    ctx.arc(dx, dy, 4, 0, Math.PI * 2)
+    ctx.arc(dx, dy, dotR, 0, Math.PI * 2)
     ctx.fillStyle = '#F5D570'
     ctx.fill()
   }
@@ -983,7 +1025,7 @@ function drawDirectionArrow(
   const tangentDir = direction === PlayDirection.CLOCKWISE ? 1 : -1
   const tx = -Math.sin(tipAngle) * tangentDir
   const ty = Math.cos(tipAngle) * tangentDir
-  const size = 12
+  const size = Math.max(7, radius * 0.36)
 
   ctx.fillStyle = '#F5D570'
   ctx.beginPath()
@@ -999,14 +1041,14 @@ function drawDirectionArrow(
   ctx.closePath()
   ctx.fill()
 
-  // 方向文字标签（金色，位于弧段下方）
+  // 方向文字标签（金色小字，位于弧段下方）
   const label = direction === PlayDirection.CLOCKWISE ? '顺时针' : '逆时针'
-  ctx.font = 'bold 12px system-ui, sans-serif'
+  ctx.font = 'bold 11px system-ui, sans-serif'
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.fillStyle = '#F5D570'
   ctx.globalAlpha = 0.9
-  ctx.fillText(label, cx, cy + radius + 18)
+  ctx.fillText(label, cx, cy + radius + 16)
 
   ctx.restore()
 }
@@ -1042,6 +1084,7 @@ export class TableRenderer implements StaticRenderer {
     this.unsubscribe.push(
       watchSlice(useGameStore, (s) => s.players, invalidate),
       watchSlice(useGameStore, (s) => s.currentPlayerSeat, invalidate),
+      watchSlice(useGameStore, (s) => s.mySeat, invalidate),
       watchSlice(useGameStore, (s) => s.roundCount, invalidate),
       watchSlice(useGameStore, (s) => s.phase, invalidate),
     )
@@ -1066,6 +1109,7 @@ export class TableRenderer implements StaticRenderer {
       widthPx,
       heightPx,
       Math.max(4, game.players.length),
+      game.mySeat,
     )
     const minDim = Math.min(widthPx, heightPx)
 
@@ -1089,6 +1133,21 @@ export class TableRenderer implements StaticRenderer {
 
     // 底部水墨山脉剪影（低对比度，不干扰信息）
     drawMountainSilhouette(ctx, widthPx, heightPx)
+
+    // 手牌托盘：底部深色渐变衬底 + 顶部淡金细线（视觉分层：手牌为焦点区）
+    const hand = layout.handArea
+    const trayGrad = ctx.createLinearGradient(0, hand.y - 24, 0, hand.y + hand.h)
+    trayGrad.addColorStop(0, 'rgba(15, 15, 31, 0)')
+    trayGrad.addColorStop(0.35, 'rgba(15, 15, 31, 0.55)')
+    trayGrad.addColorStop(1, 'rgba(15, 15, 31, 0.85)')
+    ctx.fillStyle = trayGrad
+    ctx.fillRect(0, hand.y - 24, widthPx, hand.h + 24)
+    ctx.strokeStyle = 'rgba(212, 172, 13, 0.28)'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(widthPx * 0.08, hand.y + 4)
+    ctx.lineTo(widthPx * 0.92, hand.y + 4)
+    ctx.stroke()
 
     // 桌面圆环装饰（淡金细虚线）
     ctx.save()

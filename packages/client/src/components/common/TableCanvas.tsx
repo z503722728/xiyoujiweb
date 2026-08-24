@@ -13,6 +13,7 @@
 import { useEffect, useRef } from 'react'
 
 import { AnimationDirector } from '../../canvas/animation-director'
+import { AmbientEffectsRenderer } from '../../canvas/effects-layer'
 import { CanvasRenderEngine } from '../../canvas/render-engine'
 import {
   attachTableRenderer,
@@ -93,7 +94,9 @@ export function TableCanvas({
     })
     const tableRenderer = attachTableRenderer(engine)
     const director = new AnimationDirector(engine)
+    const ambientEffects = new AmbientEffectsRenderer(engine)
     engine.addDynamicRenderer(director)
+    engine.addDynamicRenderer(ambientEffects)
     engine.start()
 
     // 尺寸自适应：canvas 容器尺寸变化时同步引擎
@@ -127,6 +130,7 @@ export function TableCanvas({
     return () => {
       ro?.disconnect()
       engine.removeDynamicRenderer(director)
+      engine.removeDynamicRenderer(ambientEffects)
       tableRenderer.detach()
       engine.stop()
       apiRef.current = null
